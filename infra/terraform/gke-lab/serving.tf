@@ -29,7 +29,7 @@ resource "google_container_node_pool" "serving" {
   }
 
   node_config {
-    machine_type    = "e2-standard-4"
+    machine_type    = "e2-standard-8"
     service_account = local.node_account
     disk_type       = "pd-balanced"
     disk_size_gb    = 50

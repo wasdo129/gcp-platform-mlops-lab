@@ -249,7 +249,7 @@ class ServingPlanTests(unittest.TestCase):
                 self.assertFalse(self.accepted("delete", [delete], resource_drift=changed))
 
 
-    def test_post_deletion_baseline_requires_exact_reverse_projection(self):
+    def post_deletion_baseline(self):
         legacy = json.loads((ROOT / "scripts" / "serving-cluster-read.json").read_text())
         old_serving = json.loads((ROOT / "scripts" / "serving-pool-read.json").read_text())
         cpu = [{**pool, "node_config": legacy["node_config"]} for pool in legacy["node_pool"]]
@@ -267,7 +267,12 @@ class ServingPlanTests(unittest.TestCase):
                 "change": {"actions": ["update"], "before": before, "after": after},
             }],
         }
+        return plan
+
+    def test_post_deletion_baseline_requires_exact_reverse_projection(self):
+        plan = self.post_deletion_baseline()
         self.assertTrue(self.baseline_accepted(plan))
+        cpu, old_serving = plan["resource_drift"][0]["change"]["before"]["node_pool"]
 
         mutations = (
             ("before", ("node_pool", 1, "instance_group_urls"), ["wrong-mig"]),
@@ -280,7 +285,7 @@ class ServingPlanTests(unittest.TestCase):
             ("before", ("node_pool", 1, "node_config", 0, "service_account"), "wrong@example.test"),
             ("before", ("node_pool", 1, "node_config", 0, "disk_size_gb"), 99),
             ("before", ("node_pool", 1, "network_config", 0, "enable_private_nodes"), True),
-            ("before", ("node_pool",), [*cpu, old_serving, {"name": "extra"}]),
+            ("before", ("node_pool",), [cpu, old_serving, {"name": "extra"}]),
             ("after", ("unexpected_field",), True),
         )
         for side, parts, value in mutations:
@@ -322,3 +327,110 @@ class ServingPlanTests(unittest.TestCase):
                     operation, [change], resource_drift=plan["resource_drift"],
                     prior_state=plan["prior_state"], planned_values=plan["planned_values"],
                 ))
+
+
+    def test_post_deletion_create_requires_exact_plan(self):
+        plan = self.post_deletion_baseline()
+        desired = {
+            **IDENTITY, "node_count": 1, "autoscaling": [], "deletion_policy": "DELETE",
+            "ignore_node_count_changes": None, "maintenance_policy": [], "placement_policy": [],
+            "queued_provisioning": [], "timeouts": None,
+            "management": [{"auto_repair": True, "auto_upgrade": True}],
+            "network_config": [{
+                "accelerator_network_profile": None, "additional_pod_network_configs": [],
+                "create_pod_range": None, "enable_private_nodes": False, "network_performance_config": [],
+            }],
+            "node_config": [{
+                "machine_type": "e2-standard-8", "disk_type": "pd-balanced", "disk_size_gb": 50,
+                "service_account": "gke-lab-nodes@lab.iam.gserviceaccount.com",
+                "labels": {"llmops.workload": "serving"},
+                "taint": [{"key": "llmops.workload", "value": "serving", "effect": "NO_SCHEDULE"}],
+                "oauth_scopes": ["https://www.googleapis.com/auth/cloud-platform"],
+                "workload_metadata_config": [{"mode": "GKE_METADATA"}],
+                "shielded_instance_config": [{"enable_integrity_monitoring": True, "enable_secure_boot": True}],
+                "spot": False, "preemptible": False, "advanced_machine_features": [], "boot_disk_kms_key": None,
+                "enable_confidential_storage": None, "ephemeral_storage_local_ssd_config": [],
+                "fast_socket": [], "flex_start": None, "gvnic": [], "host_maintenance_policy": [],
+                "local_nvme_ssd_block_config": [], "local_ssd_encryption_mode": None,
+                "max_run_duration": None, "node_group": None, "reservation_affinity": [],
+                "resource_labels": None, "resource_manager_tags": None, "sandbox_config": [],
+                "secondary_boot_disks": [], "sole_tenant_config": [], "storage_pools": None,
+                "tags": None, "taint_config": [],
+            }],
+        }
+        provider = "registry.terraform.io/hashicorp/google"
+        change = {"address": POOL, "mode": "managed", "provider_name": provider,
+                  "change": {"actions": ["create"], "before": None, "after": desired,
+                             "after_unknown": {"instance_group_urls": True}}}
+        pool = {"address": POOL, "mode": "managed", "provider_name": provider, "values": copy.deepcopy(desired)}
+        plan["resource_changes"].append(change)
+        plan["planned_values"]["root_module"]["resources"].append(pool)
+
+        def accepted(candidate):
+            resources = candidate.pop("resource_changes")
+            candidate.pop("applyable")
+            return self.accepted("create", resources, **candidate)
+
+        self.assertTrue(accepted(copy.deepcopy(plan)))
+        self.assertFalse(self.baseline_accepted(plan))
+        for parts, value in (
+            (("project",), "wrong"), (("location",), "wrong"), (("cluster",), "wrong"), (("name",), "wrong"),
+            (("node_count",), 2), (("node_config", 0, "machine_type"), "e2-standard-4"),
+            (("node_config", 0, "disk_type"), "pd-standard"), (("node_config", 0, "disk_size_gb"), 99),
+            (("node_config", 0, "service_account"), "wrong@example.test"),
+            (("node_config", 0, "labels"), {}), (("node_config", 0, "taint"), []),
+            (("network_config", 0, "enable_private_nodes"), True),
+            (("node_config", 0, "guest_accelerator"), [{"count": 1}]),
+        ):
+            with self.subTest(path=parts):
+                invalid = copy.deepcopy(plan)
+                for target in (invalid["resource_changes"][-1]["change"]["after"],
+                               invalid["planned_values"]["root_module"]["resources"][-1]["values"]):
+                    for key in parts[:-1]:
+                        target = target[key]
+                    target[parts[-1]] = value
+                self.assertFalse(accepted(invalid))
+
+        for action in (["update"], ["delete"], ["delete", "create"]):
+            invalid = copy.deepcopy(plan)
+            invalid["resource_changes"][-1]["change"]["actions"] = action
+            self.assertFalse(accepted(invalid))
+
+        for copy_of_plan in (
+            {**plan, "prior_state": {}}, {**plan, "planned_values": None},
+            {**plan, "deferred_changes": [{}]}, {**plan, "action_invocations": [{}]},
+            {**plan, "planned_values": {"root_module": {"resources": {}}}},
+            {**plan, "planned_values": {"root_module": {"resources": []}}},
+            {**plan, "planned_values": {"root_module": {"resources": [pool, pool]}}},
+            {**plan, "prior_state": {"values": {"root_module": {"resources": [pool]}}}},
+            {**plan, "prior_state": {"values": {"root_module": {"resources": [], "child_modules": [
+                {"resources": [{**pool, "address": "module.lab." + POOL,
+                                "type": "google_container_node_pool", "name": "serving"}]}
+            ]}}}},
+            {**plan, "resource_changes": [*plan["resource_changes"], {
+                "address": "google_container_node_pool.cpu", "mode": "managed", "change": {"actions": ["update"]},
+            }]},
+        ):
+            self.assertFalse(accepted(copy_of_plan))
+
+        for key, value in (("importing", {"id": "existing"}), ("before", {}), ("replace_paths", [["node_config"]]),
+                           ("after_unknown", {"node_config": [{"machine_type": True}]}),
+                           ("after_unknown", {"unreviewed": True})):
+            invalid = copy.deepcopy(plan)
+            invalid["resource_changes"][-1]["change"][key] = value
+            self.assertFalse(accepted(invalid))
+        invalid = copy.deepcopy(plan)
+        invalid["resource_changes"][-1]["previous_address"] = "google_container_node_pool.old"
+        self.assertFalse(accepted(invalid))
+
+        for pool_index in (0, 1):
+            invalid = copy.deepcopy(plan)
+            historical = invalid["resource_drift"][0]["change"]["before"]["node_pool"][pool_index]
+            historical["instance_group_urls"] = ["wrong-mig"]
+            self.assertFalse(accepted(invalid))
+        invalid = copy.deepcopy(plan)
+        invalid["resource_drift"][0]["change"]["after"]["node_pool"].append({"name": "extra"})
+        self.assertFalse(accepted(invalid))
+        invalid = copy.deepcopy(plan)
+        invalid["resource_drift"][0]["change"]["after"]["unrelated"] = True
+        self.assertFalse(accepted(invalid))

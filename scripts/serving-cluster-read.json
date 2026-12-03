@@ -118,11 +118,11 @@
       "ignore_node_count_changes": false,
       "initial_node_count": 1,
       "instance_group_urls": [
-        "https://www.googleapis.com/compute/v1/projects/project-557b18ac-4cdc-4a40-b3e/zones/europe-west3-a/instanceGroupManagers/gke-llmops-lab-cpu-4774f2c5-grp"
+        "https://www.googleapis.com/compute/v1/projects/project-557b18ac-4cdc-4a40-b3e/zones/europe-west3-a/instanceGroupManagers/gke-llmops-lab-cpu-617d3a99-grp"
       ],
       "maintenance_policy": [],
       "managed_instance_group_urls": [
-        "https://www.googleapis.com/compute/v1/projects/project-557b18ac-4cdc-4a40-b3e/zones/europe-west3-a/instanceGroups/gke-llmops-lab-cpu-4774f2c5-grp"
+        "https://www.googleapis.com/compute/v1/projects/project-557b18ac-4cdc-4a40-b3e/zones/europe-west3-a/instanceGroups/gke-llmops-lab-cpu-617d3a99-grp"
       ],
       "management": [
         {

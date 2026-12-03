@@ -126,19 +126,23 @@ class ServingPlanTests(unittest.TestCase):
                 change["change"]["actions"] = ["delete", "create"]
                 self.assertFalse(self.accepted(op, [change]))
 
-    def test_baseline_requires_no_managed_actions(self):
+    def baseline_accepted(self, plan):
         command = [
             "jq", "-L", str(ROOT / "scripts"), "-e",
             'include "serving-drift"; serving_baseline_clean("lab"; "zone"; "cluster")',
         ]
+        result = subprocess.run(command, input=json.dumps(plan), text=True, capture_output=True)
+        self.assertIn(result.returncode, (0, 1), result.stderr)
+        return result.returncode == 0
+
+    def test_baseline_requires_no_managed_actions(self):
         plan = {"complete": True, "errored": False, "applyable": False, "resource_changes": [
             {"mode": "managed", "address": "google_container_node_pool.cpu", "change": {"actions": ["no-op"]}},
         ]}
-        for action, expected in (("no-op", 0), ("create", 1), ("update", 1), ("delete", 1)):
+        for action in ("no-op", "create", "update", "delete"):
             with self.subTest(action=action):
                 plan["resource_changes"][0]["change"]["actions"] = [action]
-                result = subprocess.run(command, input=json.dumps(plan), text=True, capture_output=True)
-                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertEqual(self.baseline_accepted(plan), action == "no-op")
 
     def test_exact_read_side_drift_and_rejected_mutations(self):
         legacy = json.loads((ROOT / "scripts/serving-cluster-read.json").read_text())
@@ -243,3 +247,78 @@ class ServingPlanTests(unittest.TestCase):
                     target = target[part]
                 target[parts[-1]] = value
                 self.assertFalse(self.accepted("delete", [delete], resource_drift=changed))
+
+
+    def test_post_deletion_baseline_requires_exact_reverse_projection(self):
+        legacy = json.loads((ROOT / "scripts" / "serving-cluster-read.json").read_text())
+        old_serving = json.loads((ROOT / "scripts" / "serving-pool-read.json").read_text())
+        cpu = [{**pool, "node_config": legacy["node_config"]} for pool in legacy["node_pool"]]
+        after = {"project": "lab", "location": "zone", "name": "cluster",
+                 "node_config": legacy["node_config"], "node_pool": cpu}
+        before = {**after, "node_pool": [*cpu, old_serving]}
+        address = "google_container_cluster.lab"
+        plan = {
+            "complete": True, "errored": False, "applyable": False,
+            "prior_state": {"values": {"root_module": {"resources": [{"address": address}]}}},
+            "planned_values": {"root_module": {"resources": [{"address": address}]}},
+            "resource_changes": [{"address": address, "mode": "managed", "change": {"actions": ["no-op"]}}],
+            "resource_drift": [{
+                "address": address, "mode": "managed", "provider_name": "registry.terraform.io/hashicorp/google",
+                "change": {"actions": ["update"], "before": before, "after": after},
+            }],
+        }
+        self.assertTrue(self.baseline_accepted(plan))
+
+        mutations = (
+            ("before", ("node_pool", 1, "instance_group_urls"), ["wrong-mig"]),
+            ("before", ("node_pool", 1, "instance_group_urls"), None),
+            ("before", ("node_pool", 1, "managed_instance_group_urls"), []),
+            ("after", ("node_pool", 0, "instance_group_urls"), ["wrong-cpu-mig"]),
+            ("before", ("node_pool", 1, "node_config", 0, "machine_type"), "e2-standard-8"),
+            ("before", ("node_pool", 1, "node_config", 0, "labels"), {}),
+            ("before", ("node_pool", 1, "node_config", 0, "effective_taints"), []),
+            ("before", ("node_pool", 1, "node_config", 0, "service_account"), "wrong@example.test"),
+            ("before", ("node_pool", 1, "node_config", 0, "disk_size_gb"), 99),
+            ("before", ("node_pool", 1, "network_config", 0, "enable_private_nodes"), True),
+            ("before", ("node_pool",), [*cpu, old_serving, {"name": "extra"}]),
+            ("after", ("unexpected_field",), True),
+        )
+        for side, parts, value in mutations:
+            with self.subTest(side=side, path=parts):
+                invalid = copy.deepcopy(plan)
+                entry = invalid["resource_drift"][0]["change"]
+                entry[side] = copy.deepcopy(entry[side])
+                target = entry[side]
+                for part in parts[:-1]:
+                    target = target[part]
+                if value is None:
+                    del target[parts[-1]]
+                else:
+                    target[parts[-1]] = value
+                self.assertFalse(self.baseline_accepted(invalid))
+
+        for changes in (["update"], ["delete", "create"]):
+            with self.subTest(changes=changes):
+                invalid = copy.deepcopy(plan)
+                invalid["resource_changes"][0]["change"]["actions"] = changes
+                self.assertFalse(self.baseline_accepted(invalid))
+        self.assertFalse(self.baseline_accepted({**plan, "deferred_changes": [{}]}))
+
+        for state_view in ("prior_state", "planned_values"):
+            with self.subTest(state_view=state_view):
+                invalid = copy.deepcopy(plan)
+                module = invalid[state_view]["values"] if state_view == "prior_state" else invalid[state_view]
+                module["root_module"]["resources"].append({"address": POOL})
+                self.assertFalse(self.baseline_accepted(invalid))
+                del invalid[state_view]
+                self.assertFalse(self.baseline_accepted(invalid))
+
+        for operation, previous, desired in (("create", None, IDENTITY), ("delete", IDENTITY, None)):
+            with self.subTest(operation=operation):
+                change = {"address": POOL, "mode": "managed",
+                          "change": {"actions": [operation], "before": previous, "after": desired}}
+                self.assertFalse(self.baseline_accepted({**plan, "resource_changes": [change]}))
+                self.assertFalse(self.accepted(
+                    operation, [change], resource_drift=plan["resource_drift"],
+                    prior_state=plan["prior_state"], planned_values=plan["planned_values"],
+                ))

@@ -231,7 +231,7 @@ class ServingPlanTests(unittest.TestCase):
         mutations = (
             (0, ("node_pool", 1, "name"), "wrong"),
             (0, ("node_pool", 1, "instance_group_urls"), ["different-mig"]),
-            (0, ("node_pool", 1, "node_config", 0, "machine_type"), "e2-standard-8"),
+            (0, ("node_pool", 1, "node_config", 0, "machine_type"), "e2-standard-16"),
             (0, ("node_pool", 1, "node_config", 0, "service_account"), "unexpected"),
             (0, ("node_pool", 1, "node_config", 0, "labels"), {}),
             (0, ("node_pool", 1, "node_config", 0, "effective_taints"), []),
@@ -279,7 +279,7 @@ class ServingPlanTests(unittest.TestCase):
             ("before", ("node_pool", 1, "instance_group_urls"), None),
             ("before", ("node_pool", 1, "managed_instance_group_urls"), []),
             ("after", ("node_pool", 0, "instance_group_urls"), ["wrong-cpu-mig"]),
-            ("before", ("node_pool", 1, "node_config", 0, "machine_type"), "e2-standard-8"),
+            ("before", ("node_pool", 1, "node_config", 0, "machine_type"), "e2-standard-16"),
             ("before", ("node_pool", 1, "node_config", 0, "labels"), {}),
             ("before", ("node_pool", 1, "node_config", 0, "effective_taints"), []),
             ("before", ("node_pool", 1, "node_config", 0, "service_account"), "wrong@example.test"),

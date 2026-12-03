@@ -149,6 +149,8 @@ class ServingPlanTests(unittest.TestCase):
             (1, ("node_config", 0, "machine_type"), "e2-standard-4"),
             (1, ("node_config", 0, "service_account"), "wrong@example.test"),
             (1, ("name",), "wrong"),
+            (0, ("node_pool", 0, "instance_group_urls", 0), "https://example.test/wrong-mig"),
+            (0, ("node_pool", 0, "managed_instance_group_urls", 0), "https://example.test/wrong-group"),
             (0, ("node_pool", 0, "name"), "wrong"),
             (0, ("node_pool", 0, "node_config", 0, "unknown"), True),
             (0, ("node_config", 0, "service_account"), "wrong@example.test"),

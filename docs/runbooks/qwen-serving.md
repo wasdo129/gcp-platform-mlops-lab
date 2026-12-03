@@ -110,15 +110,15 @@ git merge-base --is-ancestor "$reviewed_sha" origin/main
 git show "$reviewed_sha:gitops/applications/qwen-serving.yaml" |
   sed "s/@GIT_REVISION@/$reviewed_sha/g" | kubectl apply -f -
 # From an authenticated Argo CD CLI session:
-argocd app sync qwen-serving --revision "$reviewed_sha" --timeout 1800
-kubectl -n llm-serving rollout status deployment/qwen-serving --timeout=30m
+argocd app sync qwen-serving --revision "$reviewed_sha" --timeout 2400
+kubectl -n llm-serving rollout status deployment/qwen-serving --timeout=45m
 kubectl -n llm-serving port-forward --address 127.0.0.1 service/qwen-serving 18000:8000
 ```
 
 In a separate terminal run `python3 scripts/qwen-smoke.py`. Save the smoke measurements, then repeat success requests with the fixed benchmark prompts to compare TTFT, TPOT and throughput. Verify valid streaming, client disconnect followed by successful slot reuse, and context rejection. Report client timing with network overhead and note that SSE chunks can combine tokens.
 
 - Record Pod scheduling, init download duration, engine startup and first readiness. Observe `kubectl -n llm-serving get pods -w` and `kubectl -n llm-serving logs deploy/qwen-serving -c snapshot`. Verify a deliberately bad checksum or path locally and confirm that no endpoint becomes ready.
-- Collect memory peak from the container cgroup `memory.peak` when exposed, plus `kubectl top nodes` and `kubectl -n llm-serving top pods --containers` during cold start and generation. The bounded 512 MiB shared-memory volume is charged to workload memory. A metrics-server snapshot alone can miss peaks. Check CPU throttling and leave at least 512 MiB below the 8 GiB limit at peak.
+- Collect memory peak from the container cgroup `memory.peak` when exposed, plus `kubectl top nodes` and `kubectl -n llm-serving top pods --containers` during cold start and generation. The bounded 512 MiB shared-memory volume is charged to workload memory. A metrics-server snapshot alone can miss peaks. Check CPU throttling and leave at least 512 MiB below the 10 GiB limit at peak (maximum 9.5 GiB). Record snapshot init and engine startup times separately. Eager execution bypasses the CPU AOT compilation path. The probe allows approximately 1200 seconds for startup after the snapshot init.
 - Review warning events and container termination states. Require zero unexpected restarts, OOMKilled, evictions or unresolved Pending Pods, `MemoryPressure=False`, all platform Applications healthy, PostgreSQL Ready and MLflow health OK. Compare Pod UIDs and restart counters with the preflight.
 
 ## Serving Node Recreation Acceptance Test

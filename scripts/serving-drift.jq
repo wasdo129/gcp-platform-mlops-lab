@@ -1,4 +1,5 @@
 import "serving-cluster-read" as $legacy;
+import "serving-pool-read" as $serving;
 
 # Terraform 1.17.2 / Google 7.46.1 read-side shapes observed on this lab.
 # Compare entire resource values after canonicalizing only approved paths.
@@ -12,7 +13,9 @@ def normalize_cpu:
   | .node_config[0].storage_pools |= (if . == null then [] else . end);
 
 def known_serving_drift($project; $zone; $cluster):
-  all((.resource_drift // [])[];
+  . as $plan
+  | ($legacy[0] | .node_config as $config | .node_pool | map(.node_config = $config)) as $cpu
+  | all((.resource_drift // [])[];
     . as $entry
     | .mode == "managed"
       and .provider_name == "registry.terraform.io/hashicorp/google"
@@ -28,11 +31,31 @@ def known_serving_drift($project; $zone; $cluster):
             $after.project == $project and $after.location == $zone
             and $after.cluster == $cluster and $after.name == "cpu"
             and ($before | normalize_cpu) == $after
+          elif $entry.address == "google_container_node_pool.serving[0]" then
+            $after.project == $project and $after.location == $zone
+            and $after.cluster == $cluster and $after.name == "serving"
+            and ($before | normalize_cpu
+              | .node_config[0].tags |= (if . == null then [] else . end)) == $after
           elif $entry.address == "google_container_cluster.lab" then
             $after.project == $project and $after.location == $zone and $after.name == $cluster
-            and $before.node_config == [] and $before.node_pool == []
             and $after.node_config == $legacy[0].node_config
-            and $after.node_pool == ($legacy[0] | .node_config as $config | .node_pool | map(.node_config = $config))
+            and (
+              ($before.node_config == [] and $before.node_pool == [] and $after.node_pool == $cpu)
+              or (
+                $before.node_config == $legacy[0].node_config and $before.node_pool == $cpu
+                and $after.node_pool == ($cpu + [$serving[0]])
+                and any($plan.resource_changes[];
+                  .address == "google_container_node_pool.serving[0]"
+                  and .mode == "managed"
+                  and (.change.actions == ["no-op"] or .change.actions == ["delete"])
+                  and (.change.before |
+                    .project == $project and .location == $zone and .cluster == $cluster
+                    and .name == "serving"
+                    and .instance_group_urls == $serving[0].instance_group_urls
+                    and .managed_instance_group_urls == $serving[0].managed_instance_group_urls
+                    and .node_config == ($serving[0].node_config | map(.taint = .effective_taints))))
+              )
+            )
             and ($before | del(.node_config, .node_pool)) == ($after | del(.node_config, .node_pool))
           else false end
       )

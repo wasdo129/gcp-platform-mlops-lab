@@ -170,3 +170,46 @@ class ServingPlanTests(unittest.TestCase):
                         target = target[part]
                     target[parts[-1]] = value
                     self.assertFalse(self.accepted(operation, [change], resource_drift=changed))
+
+    def test_two_pool_projection_matches_audited_managed_pool(self):
+        def read(name):
+            return json.loads((ROOT / "scripts" / name).read_text())
+
+        legacy = read("serving-cluster-read.json")
+        serving = read("serving-pool-read.json")
+        cpu = [{**pool, "node_config": legacy["node_config"]} for pool in legacy["node_pool"]]
+        before = {"project": "lab", "location": "zone", "name": "cluster",
+                  "node_config": legacy["node_config"], "node_pool": cpu}
+        after = {**before, "node_pool": [*cpu, serving]}
+        managed = {**IDENTITY, **{key: serving[key] for key in ("instance_group_urls", "managed_instance_group_urls")},
+                   "node_config": [{**cfg, "taint": cfg["effective_taints"]} for cfg in serving["node_config"]]}
+        delete = {"address": POOL, "mode": "managed", "change": {
+            "actions": ["delete"], "before": managed, "after": None,
+        }}
+        normalized_before = copy.deepcopy(managed)
+        normalized_before["node_config"][0].update(tags=None, storage_pools=None, resource_manager_tags=None)
+        drift = [
+            {"address": address, "mode": "managed", "provider_name": "registry.terraform.io/hashicorp/google",
+             "change": {"actions": ["update"], "before": old, "after": new}}
+            for address, old, new in (("google_container_cluster.lab", before, after), (POOL, normalized_before, managed))
+        ]
+        self.assertTrue(self.accepted("delete", [delete], resource_drift=drift))
+        mutations = (
+            (0, ("node_pool", 1, "name"), "wrong"),
+            (0, ("node_pool", 1, "instance_group_urls"), ["different-mig"]),
+            (0, ("node_pool", 1, "node_config", 0, "machine_type"), "e2-standard-8"),
+            (0, ("node_pool", 1, "node_config", 0, "service_account"), "unexpected"),
+            (0, ("node_pool", 1, "node_config", 0, "labels"), {}),
+            (0, ("node_pool", 1, "node_config", 0, "effective_taints"), []),
+            (0, ("node_pool", 1, "node_config", 0, "unknown"), True),
+            (1, ("node_config", 0, "tags"), ["unexpected"]),
+        )
+        for index, parts, value in mutations:
+            with self.subTest(path=parts):
+                changed = copy.deepcopy(drift)
+                target = copy.deepcopy(changed[index]["change"]["after"])
+                changed[index]["change"]["after"] = target
+                for part in parts[:-1]:
+                    target = target[part]
+                target[parts[-1]] = value
+                self.assertFalse(self.accepted("delete", [delete], resource_drift=changed))

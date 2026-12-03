@@ -178,8 +178,12 @@ def validate_serving_deployment(deployment: dict) -> None:
         if container.get("securityContext") != security:
             raise ValueError("Serving requires restricted container securityContext")
 
+    omp_threads = [env for env in serving.get("env", []) if env["name"] == "OMP_NUM_THREADS"]
+    if omp_threads != [{"name": "OMP_NUM_THREADS", "value": "4"}]:
+        raise ValueError("Serving requires OMP_NUM_THREADS=4")
+
     budgets = (
-        (serving, ("2500m", "8Gi", "6Gi"), ("3500m", "10Gi", "14Gi")),
+        (serving, ("4000m", "12Gi", "6Gi"), ("6000m", "20Gi", "14Gi")),
         (init, ("500m", "256Mi", "6Gi"), ("1", "1Gi", "14Gi")),
     )
     keys = ("cpu", "memory", "ephemeral-storage")

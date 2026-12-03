@@ -10,10 +10,10 @@ model:
   cacheSize: 12Gi
 resources:
   requests:
-    cpu: 2500m
-    memory: 8Gi
+    cpu: 4000m
+    memory: 12Gi
     ephemeral-storage: 6Gi
   limits:
-    cpu: 3500m
-    memory: 10Gi
+    cpu: 6000m
+    memory: 20Gi
     ephemeral-storage: 14Gi

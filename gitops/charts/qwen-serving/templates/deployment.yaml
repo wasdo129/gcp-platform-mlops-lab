@@ -78,7 +78,7 @@ spec:
             - --dtype={{ .Values.model.dtype }}
             - --max-model-len={{ .Values.model.maxLength }}
             - --max-num-seqs={{ .Values.model.maxSequences }}
-            - --kv-cache-memory-bytes={{ .Values.model.kvCacheBytes }}
+            - --kv-cache-memory-bytes={{ .Values.model.kvCacheBytes | int64 | printf "%d" }}
           env:
             - name: HF_HUB_OFFLINE
               value: "1"

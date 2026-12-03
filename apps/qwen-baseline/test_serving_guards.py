@@ -55,6 +55,18 @@ class ServingDeploymentTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, reason):
                     VALIDATOR.validate_serving_deployment(deployment)
 
+    def test_rejects_noncanonical_kv_cache_value(self):
+        for invalid in ("5.36870912e+08", "536870913"):
+            with self.subTest(value=invalid):
+                deployment = copy.deepcopy(self.deployment)
+                container = deployment["spec"]["template"]["spec"]["containers"][0]
+                container["args"] = [
+                    f"--kv-cache-memory-bytes={invalid}" if arg.startswith("--kv-cache-memory-bytes=") else arg
+                    for arg in container["args"]
+                ]
+                with self.assertRaisesRegex(ValueError, "requires exactly --kv-cache-memory-bytes=536870912"):
+                    VALIDATOR.validate_serving_deployment(deployment)
+
     def test_every_or_term_must_require_pool_and_amd64(self):
         deployment = copy.deepcopy(self.deployment)
         pod = deployment["spec"]["template"]["spec"]

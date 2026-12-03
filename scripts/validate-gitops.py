@@ -154,6 +154,10 @@ def validate_serving_deployment(deployment: dict) -> None:
             or pod.get("ephemeralContainers")):
         raise ValueError("Expected only the snapshot init and vLLM containers")
     serving, init = pod["containers"][0], pod["initContainers"][0]
+    kv_cache_args = [arg for arg in serving.get("args", [])
+                     if arg.split("=", 1)[0] == "--kv-cache-memory-bytes"]
+    if kv_cache_args != ["--kv-cache-memory-bytes=536870912"]:
+        raise ValueError("Serving requires exactly --kv-cache-memory-bytes=536870912")
     if serving.get("command") or serving.get("args", [])[:1] != ["/models/qwen3"]:
         raise ValueError("vLLM must serve the verified local model")
     if [env for env in serving.get("env", []) if env["name"] == "HF_HUB_OFFLINE"] != [

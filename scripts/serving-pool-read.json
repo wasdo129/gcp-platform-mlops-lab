@@ -3,11 +3,11 @@
   "ignore_node_count_changes": false,
   "initial_node_count": 1,
   "instance_group_urls": [
-    "https://www.googleapis.com/compute/v1/projects/project-557b18ac-4cdc-4a40-b3e/zones/europe-west3-a/instanceGroupManagers/gke-llmops-lab-serving-7ed159f5-grp"
+    "https://www.googleapis.com/compute/v1/projects/project-557b18ac-4cdc-4a40-b3e/zones/europe-west3-a/instanceGroupManagers/gke-llmops-lab-serving-a9002735-grp"
   ],
   "maintenance_policy": [],
   "managed_instance_group_urls": [
-    "https://www.googleapis.com/compute/v1/projects/project-557b18ac-4cdc-4a40-b3e/zones/europe-west3-a/instanceGroups/gke-llmops-lab-serving-7ed159f5-grp"
+    "https://www.googleapis.com/compute/v1/projects/project-557b18ac-4cdc-4a40-b3e/zones/europe-west3-a/instanceGroups/gke-llmops-lab-serving-a9002735-grp"
   ],
   "management": [
     {
@@ -100,7 +100,7 @@
       "local_ssd_count": 0,
       "local_ssd_encryption_mode": "",
       "logging_variant": "DEFAULT",
-      "machine_type": "e2-standard-4",
+      "machine_type": "e2-standard-8",
       "max_run_duration": "",
       "metadata": {
         "disable-legacy-endpoints": "true"

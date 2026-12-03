@@ -154,6 +154,10 @@ def validate_serving_deployment(deployment: dict) -> None:
             or pod.get("ephemeralContainers")):
         raise ValueError("Expected only the snapshot init and vLLM containers")
     serving, init = pod["containers"][0], pod["initContainers"][0]
+    if [arg for arg in serving.get("args", []) if arg.split("=", 1)[0] == "--enforce-eager"] != ["--enforce-eager"]:
+        raise ValueError("Serving requires exactly --enforce-eager")
+    if spec.get("progressDeadlineSeconds") != 2400:
+        raise ValueError("Unexpected serving progress deadline")
     kv_cache_args = [arg for arg in serving.get("args", [])
                      if arg.split("=", 1)[0] == "--kv-cache-memory-bytes"]
     if kv_cache_args != ["--kv-cache-memory-bytes=536870912"]:
@@ -175,7 +179,7 @@ def validate_serving_deployment(deployment: dict) -> None:
             raise ValueError("Serving requires restricted container securityContext")
 
     budgets = (
-        (serving, ("2500m", "6Gi", "6Gi"), ("3500m", "8Gi", "14Gi")),
+        (serving, ("2500m", "8Gi", "6Gi"), ("3500m", "10Gi", "14Gi")),
         (init, ("500m", "256Mi", "6Gi"), ("1", "1Gi", "14Gi")),
     )
     keys = ("cpu", "memory", "ephemeral-storage")
@@ -184,7 +188,7 @@ def validate_serving_deployment(deployment: dict) -> None:
         if container.get("resources") != expected:
             raise ValueError(f"Unexpected serving resource budget: {container['name']}")
 
-    for probe, timing in (("startupProbe", (10, 3, 60)), ("readinessProbe", (5, 3, 3)), ("livenessProbe", (15, 5, 4))):
+    for probe, timing in (("startupProbe", (10, 3, 120)), ("readinessProbe", (5, 3, 3)), ("livenessProbe", (15, 5, 4))):
         expected = dict(zip(("periodSeconds", "timeoutSeconds", "failureThreshold"), timing))
         expected["httpGet"] = {"path": "/health", "port": "http"}
         if serving.get(probe) != expected:

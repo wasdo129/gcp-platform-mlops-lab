@@ -4,7 +4,7 @@ metadata:
   name: {{ .Release.Name }}
 spec:
   replicas: {{ .Values.replicas }}
-  progressDeadlineSeconds: 1800
+  progressDeadlineSeconds: 2400
   strategy:
     type: Recreate
   selector:
@@ -76,6 +76,7 @@ spec:
             - --port=8000
             - --served-model-name={{ .Values.model.servedName }}
             - --dtype={{ .Values.model.dtype }}
+            - --enforce-eager
             - --max-model-len={{ .Values.model.maxLength }}
             - --max-num-seqs={{ .Values.model.maxSequences }}
             - --kv-cache-memory-bytes={{ .Values.model.kvCacheBytes | int64 | printf "%d" }}
@@ -108,7 +109,7 @@ spec:
               port: http
             periodSeconds: 10
             timeoutSeconds: 3
-            failureThreshold: 60
+            failureThreshold: 120
           readinessProbe:
             httpGet:
               path: /health

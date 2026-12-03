@@ -29,6 +29,10 @@ class ServingDeploymentTests(unittest.TestCase):
 
     def test_rejects_unsafe_or_unqualified_profile(self):
         changes = (
+            (("progressDeadlineSeconds",), 1800, "progress deadline"),
+            (("template", "spec", "containers", 0, "resources", "requests", "memory"), "6Gi", "resource budget"),
+            (("template", "spec", "containers", 0, "resources", "limits", "memory"), "8Gi", "resource budget"),
+            (("template", "spec", "containers", 0, "startupProbe", "failureThreshold"), 60, "startupProbe"),
             (("replicas",), 2, "one replica"),
             (("strategy", "type"), "RollingUpdate", "Recreate"),
             (("template", "spec", "nodeName"), "platform-node", "fixed node"),
@@ -54,6 +58,13 @@ class ServingDeploymentTests(unittest.TestCase):
                 field[path[-1]] = value
                 with self.assertRaisesRegex(ValueError, reason):
                     VALIDATOR.validate_serving_deployment(deployment)
+
+    def test_requires_eager_execution(self):
+        deployment = copy.deepcopy(self.deployment)
+        args = deployment["spec"]["template"]["spec"]["containers"][0]["args"]
+        args.remove("--enforce-eager")
+        with self.assertRaisesRegex(ValueError, "requires exactly --enforce-eager"):
+            VALIDATOR.validate_serving_deployment(deployment)
 
     def test_rejects_noncanonical_kv_cache_value(self):
         for invalid in ("5.36870912e+08", "536870913"):

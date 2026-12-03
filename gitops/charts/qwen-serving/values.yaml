@@ -11,9 +11,9 @@ model:
 resources:
   requests:
     cpu: 2500m
-    memory: 6Gi
+    memory: 8Gi
     ephemeral-storage: 6Gi
   limits:
     cpu: 3500m
-    memory: 8Gi
+    memory: 10Gi
     ephemeral-storage: 14Gi

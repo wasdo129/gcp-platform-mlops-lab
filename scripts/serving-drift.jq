@@ -42,6 +42,21 @@ def known_serving_drift($project; $zone; $cluster):
             and (
               ($before.node_config == [] and $before.node_pool == [] and $after.node_pool == $cpu)
               or (
+                $before.node_config == $legacy[0].node_config
+                and $before.node_pool == ($cpu + [$serving[0]])
+                and $after.node_pool == $cpu
+                # A baseline can prove absence in the plan's state views only.
+                # Operators must also check remote state and live GKE inventory.
+                and ($plan.prior_state.values.root_module.resources | type) == "array"
+                and ($plan.planned_values.root_module.resources | type) == "array"
+                and all(
+                  ($plan.prior_state.values.root_module.resources
+                    + $plan.planned_values.root_module.resources
+                    + $plan.resource_changes
+                    + ($plan.resource_drift // []))[];
+                  (.address | split("[")[0]) != "google_container_node_pool.serving")
+              )
+              or (
                 $before.node_config == $legacy[0].node_config and $before.node_pool == $cpu
                 and $after.node_pool == ($cpu + [$serving[0]])
                 and any($plan.resource_changes[];

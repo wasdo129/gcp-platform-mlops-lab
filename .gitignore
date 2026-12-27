@@ -24,3 +24,6 @@ crash.*.log
 *.backup
 *.kubeconfig
 kubeconfig
+
+# Generated repository knowledge graph
+/graphify-out/

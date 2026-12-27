@@ -1,5 +1,15 @@
 #!/usr/bin/env bash
-# Sourced by gke-down.sh inside the shared lifecycle lock.
+# Shared by full teardown and standalone serving maintenance.
+
+begin_teardown() {
+  require_commands gcloud shasum
+  check_project
+  check_terraform
+  begin_lifecycle
+  check_target
+  init_lab_backend
+  [[ $(tf output -raw cluster_id) == "$CLUSTER_ID" ]] || die "Terraform state targets a different cluster."
+}
 
 serving_inventory() {
   local state live pool
@@ -77,15 +87,19 @@ remove_serving_application() {
     die "Cascade deletion failed. Inspect the Application and serving resources before retrying."
 }
 
-assert_serving_empty() {
-  local app nodes
+assert_serving_namespace_empty() {
+  local app
   app=$(serving_application)
   [[ -z "$app" ]] || die "qwen-serving Application still exists."
   k get deployments,replicasets,statefulsets,daemonsets,jobs,cronjobs,services,endpoints,endpointslices,pods -A -o json |
     jq -e '(.items | type == "array") and all(.items[];
       (.metadata.namespace | type == "string" and length > 0) and .metadata.namespace != "llm-serving")' >/dev/null ||
     die "Serving workloads, services or endpoints remain, or inventory could not be verified."
+}
 
+assert_serving_empty() {
+  local nodes
+  assert_serving_namespace_empty
   nodes=$(k get nodes -l cloud.google.com/gke-nodepool=serving -o json |
     jq -ce '[.items[].metadata.name] | select(length > 0 and all(.[]; type == "string" and length > 0))') ||
     die "Could not identify serving nodes."
@@ -101,8 +115,8 @@ remove_serving_pool() {
   local inventory current plan checksum
   inventory=$(serving_inventory)
   if [[ "$inventory" == absent ]]; then
-    current=$(serving_application)
-    [[ -z "$current" ]] || die "qwen-serving exists without its serving pool."
+    assert_serving_namespace_empty
+    [[ "${1-}" != require-pool ]] || die "No serving pool to remove."
     return
   fi
 
@@ -127,3 +141,12 @@ remove_serving_pool() {
   current=$(serving_inventory)
   [[ "$current" == absent ]] || die "Serving pool still exists after deletion."
 }
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  set -euo pipefail
+  # shellcheck source=scripts/lab-common.sh
+  source "$(dirname "$0")/lab-common.sh"
+  [[ $# == 0 ]] || die "Usage: $0"
+  begin_teardown
+  remove_serving_pool require-pool
+fi

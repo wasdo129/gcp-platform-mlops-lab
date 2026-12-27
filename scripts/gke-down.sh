@@ -4,6 +4,8 @@ set -euo pipefail
 source "$(dirname "$0")/lab-common.sh"
 # shellcheck source=scripts/postgres-backup.sh
 source "$REPO/scripts/postgres-backup.sh"
+# shellcheck source=scripts/serving-down.sh
+source "$REPO/scripts/serving-down.sh"
 
 [[ $# == 0 ]] || die "Usage: $0"
 require_commands gcloud shasum
@@ -14,12 +16,7 @@ check_target
 init_lab_backend
 [[ $(tf output -raw cluster_id) == "$CLUSTER_ID" ]] || die "Terraform state targets a different cluster."
 
-state_addresses=$(tf state list)
-[[ "$state_addresses" != *"google_container_node_pool.serving["* ]] ||
-  die "Remove the temporary serving pool before platform teardown. See docs/runbooks/qwen-serving.md."
-serving_pools=$(gcloud container node-pools list --cluster="$CLUSTER" --zone="$ZONE" --project="$PROJECT" --format=json)
-jq -e 'type == "array" and all(.[]; .name != "serving")' <<<"$serving_pools" >/dev/null ||
-  die "A serving pool is still live. Reconcile it with Terraform state before teardown."
+remove_serving_pool
 prepare_postgres
 
 identity=$(database_identity)
@@ -120,7 +117,7 @@ gcloud container clusters list --project="$PROJECT" --format=json |
   die "Could not confirm cluster deletion from GKE inventory."
 
 printf '\nCluster deleted. Compare these inventories with the recorded disk handle and preflight.\n'
-gcloud compute disks list --project="$PROJECT" --filter="zone:($ZONE)" --format='table(name,zone,sizeGb,status,users)'
+gcloud compute disks list --project="$PROJECT" --filter="zone:($ZONE)" --format='table(name,id,zone,sizeGb,status,users)'
 gcloud compute addresses list --project="$PROJECT" --format='table(name,region,address,status)'
 gcloud compute networks list --project="$PROJECT" --format='table(name,subnetMode)'
 gcloud compute forwarding-rules list --project="$PROJECT" --format='table(name,region,IPAddress,target)'

@@ -71,12 +71,20 @@ Use `https://localhost:8080` for Argo CD. Handle the initial admin secret as sen
 Stop workload controllers and clients that write to `mlflow`. Coordinate any administrators with privileged connections before running:
 
 ```bash
-scripts/gke-down.sh
+bash scripts/gke-down.sh
 ```
 
-The quiesce confirmation sets PostgreSQL's database connection limit to zero and closes existing database sessions, rolling back their uncommitted transactions. The local lock serializes the four scripts on one Mac. It does not protect against a second host, ad hoc SQL, or superuser and background writes. Keep a single operator, stop writers and leave the gate closed until destroy completes. The script saves and validates a fresh local archive, prints its location and size, records the PVC disk handle, and shows a Terraform destroy plan. Type the destroy token only after explicit approval. A refused confirmation or a failed backup or plan leaves the database closed and cluster running. Reopen intentionally after verifying data integrity and cancellation of teardown.
+Use this command for both platform-only and serving labs. Stop serving clients and coordinate a single operator before starting. The script checks the lab backend, GKE target and pool inventory under the lifecycle lock. A mismatch, an unexpected pool or a Qwen Application without its pool stops teardown.
 
-After destroy, compare the independent cluster, network, address, disk and forwarding-rule inventories. Also verify node instance groups and firewall rules against the recorded baseline. GKE can leave the PostgreSQL disk behind even with reclaim policy Delete. After a verified archive and separate explicit cleanup approval, delete only the exact unattached disk matching the recorded CSI handle. [GKE retained disk behavior](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/persistent-volumes).
+With a serving pool, the script compares the Terraform identity and instance group with GKE. If the standalone Qwen Application exists, check the displayed Git revision and approve `CASCADE llmops-lab/argocd/qwen-serving` to remove its resources. The script waits up to ten minutes for the foreground finalizer. It checks for remaining workloads, Services and endpoints in `llm-serving` and allows only DaemonSet Pods on serving nodes.
+
+Review the saved plan for exactly one deletion, `google_container_node_pool.serving[0]`. Approve `delete PROJECT/ZONE/CLUSTER/serving` using the exact token printed by the script. It rechecks inventory, workload placement and the plan checksum before applying. Both Terraform and GKE must confirm pool absence before the MLflow shutdown. A platform-only lab proceeds directly to quiesce.
+
+If serving cleanup stops, inspect the Application, Pods, GKE pool and Terraform state before retrying. Completed deletions persist. Resolve any mismatch or rejected drift through separate review. A retry takes a fresh inventory and generates a new plan. The serving stage ends before any MLflow or PostgreSQL changes.
+
+The quiesce confirmation sets PostgreSQL's database connection limit to zero and closes existing database sessions, rolling back their uncommitted transactions. The local lock serializes the four scripts on one Mac. It does not protect against a second host, ad hoc SQL, or superuser and background writes. Keep a single operator, stop writers and leave the gate closed until destroy completes. The script saves and validates a fresh local archive, prints its location and size, records the PVC disk handle, and shows a Terraform destroy plan. Type the destroy token only after explicit approval. Cancelling at QUIESCE stops before the write freeze. After the freeze, a failed backup, rejected plan or cancelled DESTROY leaves the database closed and the cluster running. Reopen intentionally after verifying data integrity and cancellation of teardown.
+
+After destroy, compare the independent cluster, network, address, disk and forwarding-rule inventories. The script reports disk names, IDs, zones and attachment status for separate review. Also verify node instance groups and firewall rules against the recorded baseline. GKE can leave the PostgreSQL disk behind even with reclaim policy Delete. After a verified archive and separate explicit cleanup approval, delete only the exact unattached disk matching the recorded CSI handle. [GKE retained disk behavior](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/persistent-volumes).
 
 ```bash
 gcloud compute disks describe DISK_NAME --project="$project" --zone="$zone"

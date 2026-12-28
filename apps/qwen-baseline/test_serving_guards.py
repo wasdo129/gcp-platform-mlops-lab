@@ -1,6 +1,7 @@
 import copy
 import importlib.util
 import json
+import re
 import subprocess
 import unittest
 from pathlib import Path
@@ -26,6 +27,18 @@ class ServingDeploymentTests(unittest.TestCase):
 
     def test_chart_profile(self):
         VALIDATOR.validate_serving_deployment(self.deployment)
+
+    def test_documented_serving_sizing_matches_pool_and_chart(self):
+        architecture = (ROOT / "docs/architecture/phase-5-llm-serving.md").read_text()
+        pool = (ROOT / "infra/terraform/gke-lab/serving.tf").read_text()
+        machine = re.search(r'machine_type\s*=\s*"([^"]+)"', pool).group(1)
+        self.assertIn(f"dedicated zonal `{machine}` node pool", architecture)
+        resources = self.deployment["spec"]["template"]["spec"]["containers"][0]["resources"]
+        row = ["vLLM"] + [
+            f"{resources['requests'][key]} / {resources['limits'][key]}"
+            for key in ("cpu", "memory", "ephemeral-storage")
+        ]
+        self.assertIn("| " + " | ".join(row) + " |", architecture.splitlines())
 
     def test_rejects_unsafe_or_unqualified_profile(self):
         changes = (

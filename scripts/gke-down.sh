@@ -4,22 +4,12 @@ set -euo pipefail
 source "$(dirname "$0")/lab-common.sh"
 # shellcheck source=scripts/postgres-backup.sh
 source "$REPO/scripts/postgres-backup.sh"
+# shellcheck source=scripts/serving-down.sh
+source "$REPO/scripts/serving-down.sh"
 
 [[ $# == 0 ]] || die "Usage: $0"
-require_commands gcloud shasum
-check_project
-check_terraform
-begin_lifecycle
-check_target
-init_lab_backend
-[[ $(tf output -raw cluster_id) == "$CLUSTER_ID" ]] || die "Terraform state targets a different cluster."
-
-state_addresses=$(tf state list)
-[[ "$state_addresses" != *"google_container_node_pool.serving["* ]] ||
-  die "Remove the temporary serving pool before platform teardown. See docs/runbooks/qwen-serving.md."
-serving_pools=$(gcloud container node-pools list --cluster="$CLUSTER" --zone="$ZONE" --project="$PROJECT" --format=json)
-jq -e 'type == "array" and all(.[]; .name != "serving")' <<<"$serving_pools" >/dev/null ||
-  die "A serving pool is still live. Reconcile it with Terraform state before teardown."
+begin_teardown
+remove_serving_pool
 prepare_postgres
 
 identity=$(database_identity)
@@ -90,14 +80,33 @@ checksum=$(shasum -a 256 <"$archive")
 assert_frozen
 printf 'Verified backup: %s (%s bytes)\n' "$archive" "$(wc -c <"$archive" | tr -d '[:space:]')"
 
-printf '\nRecord the database disk handle for residual checks:\n'
-for volume in $(k -n "$NAMESPACE" get pvc -l "cnpg.io/cluster=$PG_CLUSTER" \
-  -o 'jsonpath={range .items[*]}{.spec.volumeName}{" "}{end}'); do
-  k get pv "$volume" -o 'custom-columns=PV:.metadata.name,HANDLE:.spec.csi.volumeHandle,RECLAIM:.spec.persistentVolumeReclaimPolicy'
-done
+database_disk() {
+  local claim volume
+  # The single-instance CNPG cluster has one data claim named after its primary.
+  claim=$(k -n "$NAMESPACE" get pvc -l "cnpg.io/cluster=$PG_CLUSTER" -o json |
+    jq -ce --arg ns "$NAMESPACE" --arg primary "$PRIMARY" '
+      select(.items | type == "array" and length == 1) | .items[0]
+      | select(.metadata.namespace == $ns and .metadata.name == $primary and .status.phase == "Bound"
+        and (.metadata.uid | type == "string" and test("^\\S+$"))
+        and (.spec.volumeName | type == "string" and test("^[a-z0-9][a-z0-9.-]*$")))
+      | {name: .metadata.name, uid: .metadata.uid, volume: .spec.volumeName}
+    ') || die "Could not verify the bound CNPG PVC."
+  volume=$(jq -er '.volume' <<<"$claim")
+  k get pv "$volume" -o json | jq -er --arg ns "$NAMESPACE" --argjson claim "$claim" '
+    select(.metadata.name == $claim.volume and .status.phase == "Bound"
+      and .spec.claimRef.namespace == $ns and .spec.claimRef.name == $claim.name
+      and .spec.claimRef.uid == $claim.uid
+      and (.spec.csi.volumeHandle | type == "string" and test("^\\S+$")))
+    | ["PVC", $claim.name, "UID", $claim.uid, "PV", .metadata.name, "HANDLE", .spec.csi.volumeHandle, "RECLAIM", .spec.persistentVolumeReclaimPolicy] | @tsv
+  ' || die "Could not verify the CNPG PV binding and CSI volume handle."
+}
 
-tf plan -destroy -input=false -lock-timeout=30s -var=allow_public_node_egress=true -var=enable_serving_pool=false -out="$WORK_DIR/destroy.tfplan"
-tf show -json "$WORK_DIR/destroy.tfplan" | jq -e --arg project "$PROJECT" --arg zone "$ZONE" --arg cluster "$CLUSTER" '
+disk=$(database_disk)
+printf '\nRecord the database disk handle for residual checks:\n%s\n' "$disk"
+
+destroy_plan="$WORK_DIR/destroy.tfplan"
+tf plan -destroy -input=false -lock-timeout=30s -var=allow_public_node_egress=true -var=enable_serving_pool=false -out="$destroy_plan"
+tf show -json "$destroy_plan" | jq -e --arg project "$PROJECT" --arg zone "$ZONE" --arg cluster "$CLUSTER" '
   [.resource_changes[]? | select(.mode == "managed" and .change.actions != ["no-op"])] as $deletes
   | any($deletes[]; .address == "google_container_cluster.lab" and
       .change.before.project == $project and .change.before.location == $zone and .change.before.name == $cluster)
@@ -105,6 +114,7 @@ tf show -json "$WORK_DIR/destroy.tfplan" | jq -e --arg project "$PROJECT" --arg 
     .address == "google_container_node_pool.cpu" or .address == "google_compute_firewall.cnpg_webhook" or
     .address == "google_compute_network.lab" or .address == "google_compute_subnetwork.lab"))
 ' >/dev/null || die "Unexpected destructive plan."
+plan_checksum=$(shasum -a 256 <"$destroy_plan")
 confirm "DESTROY $PROJECT/$ZONE/$CLUSTER"
 [[ -f "$archive" && ! -L "$archive" && $(shasum -a 256 <"$archive") == "$checksum" ]] ||
   die "The validated backup changed or disappeared."
@@ -112,15 +122,19 @@ prepare_postgres
 [[ $(database_identity) == "$identity" ]] || die "Target database changed since the backup."
 assert_frozen
 assert_mlflow_stopped || die "MLflow resumed after backup."
+current_disk=$(database_disk)
+[[ "$current_disk" == "$disk" ]] || die "Database disk identity changed during confirmation."
+[[ -f "$destroy_plan" && ! -L "$destroy_plan" && $(shasum -a 256 <"$destroy_plan") == "$plan_checksum" ]] ||
+  die "Destroy plan changed or disappeared."
 # Apply exactly the reviewed destroy plan. Foundation is a separate root and state.
 destroy_started=true
-tf apply -input=false -lock-timeout=30s "$WORK_DIR/destroy.tfplan"
+tf apply -input=false -lock-timeout=30s "$destroy_plan"
 gcloud container clusters list --project="$PROJECT" --format=json |
   jq -e --arg name "$CLUSTER" --arg location "$ZONE" 'all(.[]; .name != $name or .location != $location)' >/dev/null ||
   die "Could not confirm cluster deletion from GKE inventory."
 
 printf '\nCluster deleted. Compare these inventories with the recorded disk handle and preflight.\n'
-gcloud compute disks list --project="$PROJECT" --filter="zone:($ZONE)" --format='table(name,zone,sizeGb,status,users)'
+gcloud compute disks list --project="$PROJECT" --filter="zone:($ZONE)" --format='table(name,id,zone,sizeGb,status,users)'
 gcloud compute addresses list --project="$PROJECT" --format='table(name,region,address,status)'
 gcloud compute networks list --project="$PROJECT" --format='table(name,subnetMode)'
 gcloud compute forwarding-rules list --project="$PROJECT" --format='table(name,region,IPAddress,target)'

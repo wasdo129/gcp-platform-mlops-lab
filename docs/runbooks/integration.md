@@ -2,6 +2,8 @@
 
 ## Offline
 
+Run `bash scripts/test-gke-down.sh` to exercise both teardown paths with simulated external commands, temporary backups and the real jq guards. The scenarios cover cancellation, inventory and ownership mismatches, failed cleanup, backup failure and Foundation protection.
+
 CI runs Terraform format and backend-disabled validation, Bash syntax, ShellCheck, shfmt, actionlint, yamllint, Helm lint/template, Kubernetes schema validation, and custom-resource schema validation using the pinned charts. Dependency downloads need internet access. These checks need no Google credentials or live Kubernetes API.
 
 ## Local PostgreSQL integration
@@ -24,7 +26,7 @@ SET ROLE mlflow;
 CREATE TABLE public.lab_recovery_check (id integer PRIMARY KEY, payload text NOT NULL);
 INSERT INTO public.lab_recovery_check VALUES (1, 'survived-recreation');
 SQL
-scripts/gke-down.sh
+bash scripts/gke-down.sh
 ```
 
 Record the exact verified archive path printed by teardown, its byte count, and the CSI disk handle. Verify the lab cluster is absent and both foundation buckets still exist using read-only gcloud inventory. Obtain explicit approval to recreate GKE. Pass the archive from that teardown.

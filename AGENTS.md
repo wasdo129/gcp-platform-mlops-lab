@@ -8,3 +8,8 @@
 - Get explicit approval before any cloud mutation, including enabling an API, changing IAM, or running `terraform apply` or `terraform destroy`. Never upgrade the billing account. Persistent paid resources, GPUs, and public exposure of administrative services require explicit approval and a documented reason.
 - Document architectural decisions and verification steps. Keep Terraform readable and add files only as each exercise needs them.
 - Write repository content and technical documentation in English. Explain and mentor in Russian. End each exercise with a learning check and wait for direction before advancing.
+
+## Repository analysis and simplicity
+
+- Follow the installed Graphify workflow for architecture and dependency tracing. Check freshness, reuse the existing graph and refresh changed files after structural edits. Verify findings in source and keep `graphify-out/` local.
+- Use Ponytail for the smallest safe change and Ponytail Review for significant infrastructure or lifecycle changes. Reuse existing helpers and preserve guards, verification and confirmations. Validate behavior with focused tests.

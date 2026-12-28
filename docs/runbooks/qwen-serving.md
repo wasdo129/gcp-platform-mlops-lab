@@ -33,79 +33,58 @@ The upstream vLLM 0.34.0 CPU image is pinned in chart values. Registry metadata 
 
 ## Temporary pool, after separate infrastructure approval
 
-Use a reviewed checkout with the existing GCS backend and default workspace. Use the shared lifecycle lock and one operator to serialize approval, planning and application. Keep the platform provisioned with its current node egress setting. Verify the remote state cluster ID and inspect the live pool list before proceeding. For creation, ensure there is no existing `serving` pool in GKE or duplicate state. For removal, first complete application cleanup below and verify that no user workload remains scheduled on the pool. Use `mode=create` for creation or `mode=delete` for removal. The delete is a normal plan with the feature disabled. The allowlist requires exactly one serving pool action with the expected project, zone, cluster and pool name. Unknown drift, deferred changes, replacements and changes to any other managed resource stop the operation. The only accepted drift is the reviewed empty-collection normalization and the exact legacy CPU pool representation in the cluster response. The snapshot is specific to this lab and provider version. A change in the pool version, image, identity or any nested field requires a fresh review. A saved plan must still pass Terraform state locking and stale-plan checks at apply time. The shared local lock covers this checkout workflow. Coordinate with other operators before starting.
+For **complete lab teardown**, follow the [lifecycle runbook](lifecycle.md#4-back-up-and-remove-the-lab) and run `bash scripts/gke-down.sh`. It handles Qwen cleanup, the serving-only plan and the platform backup and deletion. Use the pool-only procedure below when retaining the platform or migrating the serving pool.
+
+Use a reviewed checkout and coordinate a single operator. The scripts use the shared lifecycle lock, the lab GCS backend and the default workspace. Review each plan for exactly one serving pool action. Unknown drift, deferred changes, replacements and other managed changes stop the operation. Review any snapshot changes separately.
+
+### Remove serving while retaining the platform
+
+Stop serving clients and run the shared cleanup helper. If Qwen is deployed, verify its revision and confirm the cascade. Review and approve the serving-only delete plan separately. The helper checks workloads and endpoints, verifies node placement, rechecks the saved plan after approval and confirms pool absence in Terraform and GKE.
+
+```bash
+bash scripts/serving-down.sh
+```
+
+### Create the serving pool
+
+Keep the existing node egress setting. Require a clean disabled baseline before planning creation.
 
 ```bash
 (
   set -euo pipefail
   source scripts/lab-common.sh
-  check_project
-  check_terraform
-  begin_lifecycle
-  check_target
-  init_lab_backend
-  test "$(tf output -raw cluster_id)" = "$CLUSTER_ID"
+  source scripts/serving-down.sh
+  begin_teardown
+  test "$(serving_inventory)" = absent
+  assert_serving_namespace_empty
 
-  mode=create
-  # For removal after workload cleanup, use mode=delete.
-  state_addresses=$(tf state list)
-  pool_inventory=$(gcloud container node-pools list --cluster="$CLUSTER" --zone="$ZONE" \
-    --project="$PROJECT" --format=json)
-  pool_count=$(jq -er 'if type == "array" then map(select(.name == "serving")) | length else error("invalid pool inventory") end' <<<"$pool_inventory")
-  case "$mode" in
-    create)
-      enabled=true
-      [[ "$pool_count" == 0 && "$state_addresses" != *"google_container_node_pool.serving["* ]] ||
-        die "Serving pool exists in GKE or state. Reconcile inventory first."
-      ;;
-    delete)
-      enabled=false
-      [[ "$pool_count" == 1 ]] &&
-        grep -Fxq 'google_container_node_pool.serving[0]' <<<"$state_addresses" ||
-        die "Serving pool must exist in both GKE and state before deleting."
-      serving_app=$(k -n argocd get application qwen-serving --ignore-not-found -o name)
-      test -z "$serving_app"
-      k get deployment,service,pods -A -o json |
-        jq -e 'all(.items[]; .metadata.namespace != "llm-serving")'
-      serving_nodes=$(k get nodes -l cloud.google.com/gke-nodepool=serving -o json |
-        jq -c '[.items[].metadata.name]')
-      k get pods -A -o json | jq -e --argjson nodes "$serving_nodes" '
-        all(.items[]; (.spec.nodeName as $node | $nodes | index($node)) == null
-          or any(.metadata.ownerReferences[]?; .kind == "DaemonSet"))
-      '
-      ;;
-    *) die "Invalid pool operation" ;;
-  esac
-
-  if [[ "$mode" == create ]]; then
-    baseline="$WORK_DIR/baseline.tfplan"
-    tf plan -input=false -lock-timeout=30s -var=allow_public_node_egress=true \
-      -var=enable_serving_pool=false -out="$baseline"
-    tf show -json "$baseline" | jq -L scripts -e --arg project "$PROJECT" --arg zone "$ZONE" \
-      --arg cluster "$CLUSTER" 'include "serving-drift"; serving_baseline_clean($project; $zone; $cluster)'
-  fi
+  baseline="$WORK_DIR/baseline.tfplan"
+  tf plan -input=false -lock-timeout=30s -var=allow_public_node_egress=true \
+    -var=enable_serving_pool=false -out="$baseline"
+  tf show -json "$baseline" | jq -L scripts -e --arg project "$PROJECT" --arg zone "$ZONE" \
+    --arg cluster "$CLUSTER" 'include "serving-drift"; serving_baseline_clean($project; $zone; $cluster)'
 
   plan="$WORK_DIR/serving.tfplan"
   tf plan -input=false -lock-timeout=30s -var=allow_public_node_egress=true \
-    -var="enable_serving_pool=$enabled" -out="$plan"
-  tf show -json "$plan" | jq -L scripts -e --arg operation "$mode" --arg project "$PROJECT" \
+    -var=enable_serving_pool=true -out="$plan"
+  tf show -json "$plan" | jq -L scripts -e --arg operation create --arg project "$PROJECT" \
     --arg zone "$ZONE" --arg cluster "$CLUSTER" -f scripts/serving-plan.jq
   tf show -no-color "$plan"
-  confirm "$mode $PROJECT/$ZONE/$CLUSTER/serving"
+  confirm "create $PROJECT/$ZONE/$CLUSTER/serving"
   tf apply -input=false -lock-timeout=30s "$plan"
 )
 ```
 
-Confirm that the platform pool identity and settings are unchanged, the dedicated labels and taint match the chart, and PostgreSQL and MLflow Pod UIDs and counters are unchanged. The serving pool has one node and no autoscaling. Delete it when the experiment ends. The platform up script sets the feature false explicitly and rejects deletion plans. The down script stops before PostgreSQL or MLflow changes if either state or GKE still contains this pool. The full-cluster destructive allowlist stays unchanged. Use the reviewed checkout containing these guards for lifecycle operations.
+Confirm that the platform pool identity and settings are unchanged, the dedicated labels and taint match the chart, and PostgreSQL and MLflow Pod UIDs and counters are unchanged. The serving pool has one node and no autoscaling. Delete it when the experiment ends. The platform up script sets the feature false explicitly and rejects deletion plans. Full teardown requires confirmed pool absence in both Terraform and GKE before PostgreSQL or MLflow changes. Use the reviewed checkout containing these guards for lifecycle operations.
 
 ## Migrate the dedicated pool from e2-standard-4 to e2-standard-8
 
 Treat deletion and creation as separate approved operations. Keep the Application absent throughout. Record node provider IDs, the platform pool MIG, PVC identity, and platform Pod UIDs, readiness and restart counts. Check zonal machine-type availability and regional CPU, instance, external-IP and disk quota, plus the project-wide CPU quota. A listed machine type and sufficient quota do not guarantee zonal stock.
 
-1. From the approved old revision `87eb3013b1af24790a7d94659e64c71de29cafd8` or the reviewed new revision, run the pool workflow above with `mode=delete`. Compare the pool MIG in `tf state show 'google_container_node_pool.serving[0]'` with `gcloud container node-pools describe serving --cluster="$CLUSTER" --zone="$ZONE" --project="$PROJECT"`. Check the delete plan contains only `google_container_node_pool.serving[0] — delete`. The current serving read snapshot is retained for this step.
-2. After separately approved deletion, verify the pool is absent from both Terraform state and the GKE API. Confirm the platform MIG, workloads, PVC and health still match the baseline. From the approved upgrade revision, run the same workflow with `mode=create`. Require the clean disabled baseline and exactly one serving create. Before confirming, inspect the saved plan for one e2-standard-8, 50 GB pd-balanced boot disk, existing node account, public egress, expected label and NoSchedule taint. Snapshots of plans made before deletion cannot serve as the create plan.
+1. Use the reviewed checkout containing the cleanup helper and the matching audited snapshot. Run `bash scripts/serving-down.sh` to compare the pool managed instance group (MIG) in state and GKE. The historical revision `87eb3013b1af24790a7d94659e64c71de29cafd8` predates the helper. Check the delete plan contains only `google_container_node_pool.serving[0] — delete`. Retain the audited serving read snapshot for this step.
+2. After separately approved deletion, verify the pool is absent from both Terraform state and the GKE API. Confirm the platform MIG, workloads, PVC and health still match the baseline. From the approved upgrade revision, run the pool creation workflow above. Require the clean disabled baseline and exactly one serving create. Before confirming, inspect the saved plan for one e2-standard-8, 50 GB pd-balanced boot disk, existing node account, public egress, expected label and NoSchedule taint. Snapshots of plans made before deletion cannot serve as the create plan.
 3. After separately approved creation, compare state, the new GKE pool and Compute MIG, and verify one Ready AMD64 node with the expected isolation, healthy platform and sufficient actual resources. The frozen serving read snapshot contains the previous MIG and machine type. If the refreshed cluster projection differs, capture the complete new projection and independently verify it against state and GKE/Compute data. Review an exact update of `scripts/serving-pool-read.json` before using it. Never regenerate it automatically from a rejected plan. Require a strict zero-change enabled baseline and a strict read-only delete plan before scheduling any serving workload.
-4. If creation fails and live inventory or state is ambiguous, stop and reconcile identity. If the pool is absent in both places, rollback uses the old approved revision and the same guarded create workflow for e2-standard-4. If the new pool exists, first establish its strict delete path as in step 3 and remove it only with approval. Recreating either size produces a new MIG and may require review of its exact projection. Keep serving offline until the restored pool passes the baseline and delete guard.
+4. If creation fails and live inventory or state is ambiguous, stop and reconcile identity. If the pool is absent in both places, rollback uses the old approved revision and its own guarded create procedure for e2-standard-4. If the new pool exists, first establish its strict delete path as in step 3 and remove it only with approval. Recreating either size produces a new MIG and may require review of its exact projection. Keep serving offline until the restored pool passes the baseline and delete guard.
 
 With the previous node's system requests of 509m and 1030 MiB, a planning estimate of 7910m and about 28.4 GiB allocatable leaves roughly 3400m CPU and 15.4 GiB schedulable memory after the new serving request. System working sets vary. Before rollout require a fresh memory and filesystem preflight. Four OpenMP threads match the CPU request, while the 6000m limit allows room for other runtime threads. E2 host CPU flags can differ after pool recreation. Repeat native qualification on the new node before the approved cold start.
 
@@ -169,17 +148,12 @@ kubectl get --raw /api/v1/namespaces/ml-platform/services/http:mlflow:5000/proxy
 
 ### Full pool removal and recreation
 
-Remove the Application and serving resources using the cleanup workflow below, then apply only the reviewed serving-pool delete plan. Confirm the pool is absent in both GKE and Terraform state while the platform and its data services remain healthy. Repeat the initial creation and GitOps sync from the same approved revision. Verify a fresh node, verified model download, readiness and API smoke test. A new Service UID or ClusterIP is expected here because the Application was intentionally removed. Record both scenarios independently.
+Run the pool-only cleanup above and approve the cascade and serving-pool delete plan separately. Confirm the pool is absent in both GKE and Terraform state while the platform and its data services remain healthy. Repeat the initial creation and GitOps sync from the same approved revision. Verify a fresh node, verified model download, readiness and API smoke test. A new Service UID or ClusterIP is expected here because the Application was intentionally removed. Record both scenarios independently.
 
 ## Rollback and cleanup
 
-For an upgrade, locally render the last-good source and apply the Application pinned to its prior full SHA, then explicitly sync and repeat API, readiness and platform health checks. A one-replica Recreate rollback causes downtime and can fetch the verified snapshot again. For a first rollout, delete the dedicated Application after approval and wait for its cascade finalizer to finish. Verify workload and endpoint removal before the pool plan. Leave the empty serving namespace for inspection or remove it separately after inventory.
+The following cleanup retains the platform. For full teardown, use the lifecycle command above.
 
-```bash
-kubectl -n argocd delete application qwen-serving --wait=true --timeout=10m
-kubectl -n llm-serving get deployment,service,pods,endpointslices
-```
-
-Run the approved pool-only delete plan above, then verify `serving` is absent from both GKE and state. Recheck the original pool, platform health and inventory for leftover serving disks or addresses. This operation leaves the database and its backup lifecycle intact.
+For an upgrade, locally render the last-good source and apply the Application pinned to its prior full SHA, then explicitly sync and repeat API, readiness and platform health checks. A one-replica Recreate rollback causes downtime and can fetch the verified snapshot again. For a first rollout, use the pool-only cleanup above. Leave the empty serving namespace for inspection or remove it separately after inventory. Recheck the original pool, platform health and inventory for leftover serving disks or addresses. This operation leaves the database and its backup lifecycle intact.
 
 Budget approximately USD 0.36 per additional node-hour for one on-demand e2-standard-8, its 50 GB balanced disk and ephemeral external IPv4. Four hours is about USD 1.44 before transfer, logs and taxes. Verify Frankfurt rates before provisioning. [Capacity and cost assumptions](../architecture/phase-5-llm-serving.md#gke-capacity-and-cost)

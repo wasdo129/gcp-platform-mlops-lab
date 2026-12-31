@@ -19,4 +19,6 @@ Phase 3 passed live MLflow acceptance with SDK tracking, independent PostgreSQL 
 
 Phase 4 passed GKE end-to-end acceptance on 24 November 2026. See the [training runbook and acceptance record](runbooks/training.md#phase-4-acceptance-record).
 
-Phase 5 is in architecture review. See the [Qwen3 CPU serving proposal](architecture/phase-5-llm-serving.md). GPU serving and performance work remain in Phase 6.
+Phase 5.4 completed the GKE CPU serving experiment. The [Qwen3 results](runbooks/qwen-serving.md#phase-54-cpu-serving-results) record the first-request delay and warm throughput. The local FP32 baseline remains deferred. The next acceptance check is a controlled startup failure in an isolated local release, followed by recovery.
+
+Phase 6 starts with a read-only check of GPU eligibility, quota and cost before provisioning.

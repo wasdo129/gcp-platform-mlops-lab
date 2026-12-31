@@ -1,4 +1,17 @@
-# Phase 5.1 Qwen3 CPU serving
+# Phase 5 Qwen3 CPU serving
+
+## Phase 5.4 CPU serving results
+
+On 31 December 2026, Qwen3-1.7B ran with vLLM 0.34.0 in BF16 on a dedicated `e2-standard-8` node with AVX2. Argo CD synced revision `211b7a6389cc1de4c24bb6ef79e81ddfa89a74c5`. The smoke test passed after warm-up, including streaming, cancellation, slot reuse and rejection of an oversized context.
+
+| Test | Time to first text (TTFT) | Full response | Output tokens | Tokens/s |
+| --- | ---: | ---: | ---: | ---: |
+| First request after Pod replacement | 158.51 s | 306.85 s | 33 | 0.11 |
+| Two-token warm-up after another replacement | 154.23 s | 294.52 s | 2 | 0.01 |
+| Next two requests, mean | 2.16 s | 8.33 s | 33 each | 3.97 |
+| Ten sequential requests on the warm model, mean | 2.12 s | — | 33 each | 3.76 |
+
+Both replacement tests started after `Ready` with a zero TTFT count. Client timings include the local port-forward and exclude model download and startup. The first request remained slow after readiness. A two-token warm-up restored normal response times in this trial. The cause of the delay remains open. Allow for this delay before sending user traffic.
 
 ## Local FP32 baseline — DEFERRED (host memory gate)
 

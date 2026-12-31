@@ -13,6 +13,12 @@ On 31 December 2026, Qwen3-1.7B ran with vLLM 0.34.0 in BF16 on a dedicated `e2-
 
 Both replacement tests started after `Ready` with a zero TTFT count. Client timings include the local port-forward and exclude model download and startup. The first request remained slow after readiness. A two-token warm-up restored normal response times in this trial. The cause of the delay remains open. Allow for this delay before sending user traffic.
 
+### Snapshot failure and recovery on GKE
+
+In the temporary `llm-serving-test` namespace, a deliberately wrong SHA-256 for `LICENSE` stopped the snapshot init container with `SHA-256 mismatch: LICENSE.part`. The test Service had no ready endpoints. A fresh Pod with the original lock downloaded and verified all 10 files. A second pass with `--verify-only` confirmed every checksum.
+
+The live Qwen Pod kept its UID and had zero restarts. Argo CD reported `Synced` and `Healthy`. The test namespace was deleted. This check covered the loader only. A full Helm rollback followed by an inference request remains untested.
+
 ## Local FP32 baseline — DEFERRED (host memory gate)
 
 The complete snapshot passed size and SHA-256 verification. The last preflight had approximately 8.64 GiB available, below the 9.6 GiB gate. Full model loading and inference were deferred. The synthetic model benchmark only validates the measurement script.

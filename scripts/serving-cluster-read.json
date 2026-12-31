@@ -70,7 +70,7 @@
       "node_group": "",
       "node_image_config": [
         {
-          "image": "gke-1364-gke2377000-cos-129-19506-505-8-c-pre",
+          "image": "gke-1366-gke1146000-cos-129-19506-625-25-c-pre",
           "image_project": "gke-node-images"
         }
       ],
@@ -118,11 +118,11 @@
       "ignore_node_count_changes": false,
       "initial_node_count": 1,
       "instance_group_urls": [
-        "https://www.googleapis.com/compute/v1/projects/project-557b18ac-4cdc-4a40-b3e/zones/europe-west3-a/instanceGroupManagers/gke-llmops-lab-cpu-617d3a99-grp"
+        "https://www.googleapis.com/compute/v1/projects/project-557b18ac-4cdc-4a40-b3e/zones/europe-west3-a/instanceGroupManagers/gke-llmops-lab-cpu-438279c5-grp"
       ],
       "maintenance_policy": [],
       "managed_instance_group_urls": [
-        "https://www.googleapis.com/compute/v1/projects/project-557b18ac-4cdc-4a40-b3e/zones/europe-west3-a/instanceGroups/gke-llmops-lab-cpu-617d3a99-grp"
+        "https://www.googleapis.com/compute/v1/projects/project-557b18ac-4cdc-4a40-b3e/zones/europe-west3-a/instanceGroups/gke-llmops-lab-cpu-438279c5-grp"
       ],
       "management": [
         {
@@ -162,7 +162,7 @@
           "strategy": "SURGE"
         }
       ],
-      "version": "1.36.4-gke.2377000"
+      "version": "1.36.6-gke.1146000"
     }
   ]
 }
